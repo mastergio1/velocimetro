@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { useEffect, useRef } from "react";
-import { attachStream, cameraErrorMessage, openCamera } from "./camera";
+import { attachStream, cameraErrorMessage, coverCrop, openCamera } from "./camera";
 import { fleetById } from "./catalog";
 import { requestMotionPermission } from "./gps";
 import { BoxKalman } from "./kalman";
@@ -53,31 +53,6 @@ export type EngineRefs = {
   overlayRef: RefObject<HTMLCanvasElement | null>;
   analysisRef: RefObject<HTMLCanvasElement | null>;
 };
-
-function drawCover(
-  ctx: CanvasRenderingContext2D,
-  source: CanvasImageSource,
-  sw: number,
-  sh: number,
-  dw: number,
-  dh: number,
-) {
-  if (sw <= 0 || sh <= 0) return;
-  const sAspect = sw / sh;
-  const dAspect = dw / dh;
-  let sx = 0;
-  let sy = 0;
-  let cw = sw;
-  let ch = sh;
-  if (sAspect > dAspect) {
-    cw = sh * dAspect;
-    sx = (sw - cw) / 2;
-  } else {
-    ch = sw / dAspect;
-    sy = (sh - ch) / 2;
-  }
-  ctx.drawImage(source, sx, sy, cw, ch, 0, 0, dw, dh);
-}
 
 function resizeCanvas(canvas: HTMLCanvasElement, cssW: number, cssH: number, dpr: number) {
   const w = Math.max(1, Math.round(cssW * dpr));
@@ -300,7 +275,8 @@ export function useVeloxEngine(refs: EngineRefs) {
       }
 
       if (hasFrames && aCtx && aCanvas && video) {
-        drawCover(aCtx, video, video.videoWidth, video.videoHeight, ANALYSIS_W, ANALYSIS_H);
+        const view = coverCrop(video.videoWidth, video.videoHeight, canvasW, canvasH);
+        aCtx.drawImage(video, view.x, view.y, view.w, view.h, 0, 0, ANALYSIS_W, ANALYSIS_H);
         const img = aCtx.getImageData(0, 0, ANALYSIS_W, ANALYSIS_H);
         const gray = new Uint8Array(ANALYSIS_W * ANALYSIS_H);
         rgbaToGray(img.data, gray);
@@ -664,7 +640,13 @@ export function useVeloxEngine(refs: EngineRefs) {
     };
 
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const video = refsRef.current.videoRef.current;
+    return () => {
+      cancelAnimationFrame(raf);
+      pendingAim = null;
+      void playDemo(video);
+      useVelox.setState({ cameraOn: false, lock: null, shot: null, activeChannel: "demo" });
+    };
   }, []);
 }
 
@@ -688,10 +670,15 @@ export async function enableCamera(video: HTMLVideoElement | null) {
     const facing = useVelox.getState().settings.cameraFacing;
     const highFps = useVelox.getState().settings.highFps;
     const stream = await openCamera(facing, highFps);
+    if (!video.isConnected) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
     video.removeAttribute("src");
     video.load();
     attachStream(video, stream);
     await video.play();
+    if (!video.isConnected) return;
     useVelox.setState({ cameraOn: true, cameraReady: true, cameraError: null });
     void requestMotionPermission();
   } catch (err) {
@@ -720,19 +707,21 @@ export function captureLockJpeg(
 ): string | null {
   const srcW = "videoWidth" in source ? source.videoWidth || frameW : source.width;
   const srcH = "videoHeight" in source ? source.videoHeight || frameH : source.height;
-  if (!srcW || !srcH) return null;
+  if (!srcW || !srcH || !frameW || !frameH) return null;
+  const view = coverCrop(srcW, srcH, frameW, frameH);
   const nx = bbox.x / frameW;
   const ny = bbox.y / frameH;
   const nw = bbox.w / frameW;
   const nh = bbox.h / frameH;
   const pad = 0.08;
-  const sx = Math.max(0, (nx - pad) * srcW);
-  const sy = Math.max(0, (ny - pad) * srcH);
-  const sw = Math.min(srcW - sx, (nw + pad * 2) * srcW);
-  const sh = Math.min(srcH - sy, (nh + pad * 2) * srcH);
+  const sx = view.x + Math.max(0, nx - pad) * view.w;
+  const sy = view.y + Math.max(0, ny - pad) * view.h;
+  const sw = view.x + Math.min(1, nx + nw + pad) * view.w - sx;
+  const sh = view.y + Math.min(1, ny + nh + pad) * view.h - sy;
+  if (sw < 1 || sh < 1) return null;
   const out = document.createElement("canvas");
   out.width = 320;
-  out.height = Math.max(180, Math.round(320 * (sh / sw)));
+  out.height = Math.min(1024, Math.max(1, Math.round(320 * (sh / sw))));
   const ctx = out.getContext("2d");
   if (!ctx) return null;
   ctx.drawImage(source, sx, sy, sw, sh, 0, 0, out.width, out.height);

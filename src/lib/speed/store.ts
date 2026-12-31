@@ -46,7 +46,8 @@ function loadSettings(): Settings {
       showGuide: parsed.showGuide === false ? false : true,
       highFps: parsed.highFps === false ? false : true,
       incognito: parsed.incognito === true,
-      gunMode: parsed.gunMode === "disparo" ? "disparo" : "pista",
+      gunMode: parsed.gunMode === "disparo" || parsed.gunMode === "pista"
+        ? parsed.gunMode : DEFAULT_SETTINGS.gunMode,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

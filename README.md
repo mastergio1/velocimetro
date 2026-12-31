@@ -1,50 +1,42 @@
 # VELOX
 
-Pistola de velocidad para **cualquier teléfono** (iPhone, Android, tablet): apunta la cámara a un auto, lee **su** velocidad, identifica marca y modelo y guarda una ficha con una descripción breve y un dato curioso.
+[VELOX](https://github.com/mastergio1/velocimetro) estima la velocidad de vehículos desde el navegador. **Tramo** detecta autos, camiones y buses en la cámara o en un video local. Muestra la velocidad media de cada paso completo en km/h o mph.
 
-No es exclusivo del iPhone 14 Pro Max. Cualquier dispositivo con cámara trasera y un navegador moderno (Safari o Chrome) sirve. En iPhone: Safari → Compartir → Añadir a pantalla de inicio.
+## Cómo medir en Tramo
 
-Repo: [mastergio1/velocimetro](https://github.com/mastergio1/velocimetro)
+1. Apoya el teléfono fuera de la vía. Elige un tramo recto con dos referencias visibles en el suelo y una separación **conocida** a lo largo del carril. Deja espacio en la imagen antes y después del tramo. Una vista lateral u oblicua facilita el seguimiento.
+2. En **Tramo**, pulsa **Activar cámara** o **Abrir video**. En un video usa una grabación a velocidad normal, con cámara fija y sin cortes.
+3. Marca la línea A con dos toques, uno por cada borde del carril. Repite en la línea B. Ambas deben atravesar el mismo carril, a la altura de las referencias. Usa **Deshacer** para corregir un punto.
+4. Escribe la separación real en metros y pulsa **Medir**. Mantén el encuadre y el zoom fijos. El punto al pie de cada recuadro indica qué parte del vehículo se sigue.
+5. Cuando el mismo vehículo atraviese ambas líneas verás su número, sentido, tiempo y velocidad media. Se conservan hasta cinco pasos durante la medición. Si cambias el encuadre, pulsa **Recalibrar**.
 
-## Qué hace
+Como ejemplo de cálculo, un recorrido de 15 m en 0,90 s da 60 km/h. Un error del 10 % en la distancia produce un error del 10 % en la velocidad si el tiempo es correcto. Introducir una distancia inventada invalida la medición.
 
-- Bloquea el auto en el retículo y estima su velocidad (óptica + flujo óptico, no es un radar de tráfico).
-- En demo, los autos de la calle se identifican al bloquearlos.
-- Con cámara, al mantener el auto se identifica (cualquier marca) y entra al catálogo.
-- **Catálogo**: archivo abierto por gammas (Calle, Sport, Selecta, Élite, Mito). Exportable a JSON.
-- **Memoria** y **modo incógnito** (medir sin guardar) viven en este dispositivo.
+**Si aparece un guion**, aún falta un cruce válido. Prueba con más luz, un tramo más largo o un video grabado. Al abrir un archivo, VELOX lo reproduce a un cuarto de velocidad para analizar más cuadros y conserva los tiempos originales para el cálculo.
 
-## Cómo se bloquea un auto
+**Es una estimación óptica experimental.** El punto inferior del recuadro aproxima el contacto con el suelo. Las oclusiones, las sombras, los cambios de perspectiva y la vibración pueden afectar el resultado. El sistema no está homologado para fiscalización. [Pruebas, resultados y límites](docs/validacion.md).
 
-1. Cada fotograma se reduce y se busca movimiento (manchas que se desplazan).
-2. El retículo se queda con el blanco más cercano al centro; si el anterior sigue a la vista, no salta.
-3. La distancia sale del ancho aparente (~1,8 m, calibrable).
-4. La velocidad fusiona el cambio de distancia (pinhole) con el flujo óptico dentro del recuadre.
-5. Teléfono quieto = se mide el auto, no tú.
+## Modos y privacidad
 
-## Cómo correrlo
+- **Tramo** es el modo inicial en instalaciones nuevas. Usa EfficientDet-Lite0 INT8 mediante MediaPipe en un trabajador web. Los fotogramas y las mediciones se procesan localmente, sin clave de IA ni envío de imágenes al servidor de identificación. Cambiar de modo cierra la cámara.
+- **Pista** y **Disparo** mantienen las estimaciones rápidas por movimiento, tamaño aparente y flujo óptico. Tienen mayor incertidumbre y pueden seguir objetos distintos de vehículos. La aplicación recuerda el último modo elegido.
+- **Fichas y catálogo** siguen disponibles en los modos anteriores. Para identificar la marca y el modelo, Pista puede enviar automáticamente un recorte de la cámara al servidor tras mantener el objetivo. El botón Identificar también solicita una ficha. El servidor necesita `XAI_API_KEY`. La memoria y el catálogo se guardan en el dispositivo. Incógnito evita guardar fichas, pero sigue permitiendo la identificación remota.
+
+## Desarrollo
+
+Usa Node.js 22.13+ o 24 y un navegador reciente con WebAssembly, workers de módulo, OffscreenCanvas y WebGL 2. La primera preparación necesita conexión para descargar el [modelo de Google](https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite). El script comprueba su SHA-256 y reutiliza la copia local. Los recursos del detector se sirven desde el mismo origen que la app.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Abre `http://localhost:8080`.
-
-- Demo: ya hay autos en la calle; el retículo bloquea uno y muestra ficha.
-- Cámara: concede permiso, apunta a un auto en movimiento. En iOS, si Safari niega la cámara: Ajustes → Safari → Cámara → Permitir.
-
-Identificación con IA usa `XAI_API_KEY` en el servidor. Sin esa clave, la demo y la medición óptica siguen funcionando.
+Abre [localhost](http://localhost:8080) en el equipo de desarrollo. Para probar la cámara desde otro dispositivo usa HTTPS. En iPhone abre el enlace en Safari y permite el acceso a la cámara.
 
 ```bash
-npm run build
 npm run typecheck
-npm test
+npm run test:speed
+npm run build
 ```
 
-## Notas
-
-- Estimación óptica, no homologada. Mejor con el teléfono quieto y el auto centrado.
-- El dial abre hasta 500 km/h si el blanco lo pide.
-- Las fichas IA reconocen cualquier marca. Tope de servidor para no gastar cuota de más.
-- Sin cuentas ni base de datos: memoria y catálogo viven en el dispositivo.
+La suite general se ejecuta con `npm test`. Para repetir el ensayo de velocidad con videos de VS13, sigue la [guía de validación](docs/validacion.md#reproducción).

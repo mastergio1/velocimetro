@@ -173,3 +173,14 @@
     animation: none;
   }
 }
+
+@media (orientation: landscape) and (max-height: 660px) {
+  .section-layout {
+    flex-direction: row;
+  }
+  .section-controls {
+    align-self: center;
+    width: min(36vw, 22rem);
+    max-height: 100%;
+  }
+}

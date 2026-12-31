@@ -85,6 +85,7 @@ export async function openCamera(
     try {
       return await navigator.mediaDevices.getUserMedia({ audio: false, video });
     } catch (e) {
+      if (e instanceof Error && ["NotAllowedError", "PermissionDeniedError", "SecurityError"].includes(e.name)) throw e;
       last = e;
     }
   }
@@ -102,4 +103,12 @@ export function attachStream(video: HTMLVideoElement, stream: MediaStream) {
   video.muted = true;
   video.autoplay = true;
   video.srcObject = stream;
+}
+
+/** Rectangle of source pixels visible under CSS object-fit: cover at center. */
+export function coverCrop(sw: number, sh: number, frameW: number, frameH: number) {
+  const scale = Math.max(frameW / sw, frameH / sh);
+  const w = frameW / scale;
+  const h = frameH / scale;
+  return { x: (sw - w) / 2, y: (sh - h) / 2, w, h };
 }

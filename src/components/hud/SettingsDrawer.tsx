@@ -39,15 +39,7 @@ function Segment<T extends string>({
   );
 }
 
-function Row({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  children: ReactNode;
-}) {
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <div className="space-y-2">
       <div className="flex items-baseline justify-between gap-3">
@@ -61,6 +53,7 @@ function Row({
 
 export function SettingsDrawer() {
   const settings = useVelox((s) => s.settings);
+  const tramo = settings.gunMode === "tramo";
   const setSettings = useVelox((s) => s.setSettings);
   const [open, setOpen] = useState(false);
 
@@ -80,8 +73,9 @@ export function SettingsDrawer() {
               Ajustes
             </Drawer.Title>
             <Drawer.Description className="mt-1 text-sm text-muted">
-              El teléfono quieto mide mejor la velocidad del auto que se mueve. El dial
-              abre hasta 500 km/h si el blanco lo pide.
+              {tramo
+                ? "Apoya el teléfono y encuadra un único carril. En Tramo, la escala depende de los metros que ingreses."
+                : "Estimación óptica. Mantén el teléfono quieto y el vehículo centrado."}
             </Drawer.Description>
 
             <div className="mt-6 space-y-6">
@@ -107,59 +101,6 @@ export function SettingsDrawer() {
                 />
               </Row>
 
-              <Row
-                label="Ancho típico del auto"
-                hint={`${settings.assumedWidthM.toFixed(1)} m`}
-              >
-                <Slider
-                  min={1.4}
-                  max={2.2}
-                  step={0.05}
-                  value={[settings.assumedWidthM]}
-                  onValueChange={(v) => setSettings({ assumedWidthM: v[0] ?? 1.8 })}
-                  aria-label="Ancho típico del auto"
-                />
-              </Row>
-
-              <Row
-                label="Sensibilidad"
-                hint={`${settings.sensitivity.toFixed(1)}×`}
-              >
-                <Slider
-                  min={0.4}
-                  max={2.4}
-                  step={0.1}
-                  value={[settings.sensitivity]}
-                  onValueChange={(v) => setSettings({ sensitivity: v[0] ?? 1 })}
-                  aria-label="Sensibilidad"
-                />
-              </Row>
-
-              <Row
-                label="Alerta de límite"
-                hint={`${Math.round(settings.speedLimitKmh)} km/h`}
-              >
-                <Slider
-                  min={20}
-                  max={400}
-                  step={5}
-                  value={[settings.speedLimitKmh]}
-                  onValueChange={(v) => setSettings({ speedLimitKmh: v[0] ?? 120 })}
-                  aria-label="Límite de velocidad"
-                />
-              </Row>
-
-              <div className="flex h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3">
-                <div>
-                  <p className="text-sm font-medium text-fg">Guía de encuadre</p>
-                </div>
-                <Switch
-                  checked={settings.showGuide}
-                  onCheckedChange={(showGuide) => setSettings({ showGuide })}
-                  aria-label="Mostrar guía de encuadre"
-                />
-              </div>
-
               <div className="flex h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3">
                 <div>
                   <p className="text-sm font-medium text-fg">60 fps</p>
@@ -171,29 +112,79 @@ export function SettingsDrawer() {
                 />
               </div>
 
-              <div className="flex h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3">
-                <div>
-                  <p className="text-sm font-medium text-fg">Cajas de detección</p>
-                </div>
-                <Switch
-                  checked={settings.showBoxes}
-                  onCheckedChange={(showBoxes) => setSettings({ showBoxes })}
-                  aria-label="Mostrar cajas de detección"
-                />
-              </div>
+              {!tramo && (
+                <>
+                  <Row
+                    label="Ancho típico del auto"
+                    hint={`${settings.assumedWidthM.toFixed(1)} m`}
+                  >
+                    <Slider
+                      min={1.4}
+                      max={2.2}
+                      step={0.05}
+                      value={[settings.assumedWidthM]}
+                      onValueChange={(v) => setSettings({ assumedWidthM: v[0] ?? 1.8 })}
+                      aria-label="Ancho típico del auto"
+                    />
+                  </Row>
 
-              <div className="flex min-h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3 py-2">
-                <div>
-                  <p className="text-sm font-medium text-fg">Modo incógnito</p>
-                  <p className="text-xs text-muted">Mide e identifica, no guarda fichas.</p>
-                </div>
-                <Switch
-                  checked={settings.incognito}
-                  onCheckedChange={(incognito) => setSettings({ incognito })}
-                  aria-label="Modo incógnito"
-                />
-              </div>
+                  <Row label="Sensibilidad" hint={`${settings.sensitivity.toFixed(1)}×`}>
+                    <Slider
+                      min={0.4}
+                      max={2.4}
+                      step={0.1}
+                      value={[settings.sensitivity]}
+                      onValueChange={(v) => setSettings({ sensitivity: v[0] ?? 1 })}
+                      aria-label="Sensibilidad"
+                    />
+                  </Row>
 
+                  <Row label="Alerta de límite" hint={`${Math.round(settings.speedLimitKmh)} km/h`}>
+                    <Slider
+                      min={20}
+                      max={400}
+                      step={5}
+                      value={[settings.speedLimitKmh]}
+                      onValueChange={(v) => setSettings({ speedLimitKmh: v[0] ?? 120 })}
+                      aria-label="Límite de velocidad"
+                    />
+                  </Row>
+
+                  <div className="flex h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3">
+                    <div>
+                      <p className="text-sm font-medium text-fg">Guía de encuadre</p>
+                    </div>
+                    <Switch
+                      checked={settings.showGuide}
+                      onCheckedChange={(showGuide) => setSettings({ showGuide })}
+                      aria-label="Mostrar guía de encuadre"
+                    />
+                  </div>
+
+                  <div className="flex h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3">
+                    <div>
+                      <p className="text-sm font-medium text-fg">Cajas de detección</p>
+                    </div>
+                    <Switch
+                      checked={settings.showBoxes}
+                      onCheckedChange={(showBoxes) => setSettings({ showBoxes })}
+                      aria-label="Mostrar cajas de detección"
+                    />
+                  </div>
+
+                  <div className="flex min-h-12 items-center justify-between gap-3 rounded-md border border-line bg-raised/70 px-3 py-2">
+                    <div>
+                      <p className="text-sm font-medium text-fg">Modo incógnito</p>
+                      <p className="text-xs text-muted">Mide e identifica, no guarda fichas.</p>
+                    </div>
+                    <Switch
+                      checked={settings.incognito}
+                      onCheckedChange={(incognito) => setSettings({ incognito })}
+                      aria-label="Modo incógnito"
+                    />
+                  </div>
+                </>
+              )}
               <Button variant="default" className="w-full" onClick={() => setOpen(false)}>
                 Listo
               </Button>

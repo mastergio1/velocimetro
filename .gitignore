@@ -13,3 +13,4 @@ screenshots
 artifacts
 .project_id
 .node_modules.lock
+/public/models/efficientdet-lite0-int8-v1.tflite*

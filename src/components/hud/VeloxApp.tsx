@@ -25,8 +25,15 @@ import {
 import { useVelox } from "@/lib/speed/store";
 import { IDENTIFY_MAX } from "@/lib/speed/types";
 import { cn } from "@/lib/utils";
+import { ModeSwitch } from "./ModeSwitch";
+import { SectionView } from "./SectionView";
 
 export function VeloxApp() {
+  const mode = useVelox((s) => s.settings.gunMode);
+  return mode === "tramo" ? <SectionView /> : <QuickView />;
+}
+
+function QuickView() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const simRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLCanvasElement>(null);
@@ -49,7 +56,6 @@ export function VeloxApp() {
   const collection = useVelox((s) => s.collection);
   const incognito = useVelox((s) => s.settings.incognito);
   const gunMode = useVelox((s) => s.settings.gunMode);
-  const setSettings = useVelox((s) => s.setSettings);
   const shot = useVelox((s) => s.shot);
 
   const [clock, setClock] = useState("--:--");
@@ -201,26 +207,7 @@ export function VeloxApp() {
           </p>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
             <span className="hud-chip tabular-nums text-hud">{clock}</span>
-            <div className="flex overflow-hidden rounded-md border border-line">
-              {(
-                [
-                  ["pista", "Pista"],
-                  ["disparo", "Disparo"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={cn(
-                    "hud-chip rounded-none border-0 px-2 py-1",
-                    gunMode === id ? "hud-chip-lock" : "text-muted",
-                  )}
-                  onClick={() => setSettings({ gunMode: id })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <ModeSwitch />
             <span
               className={cn(
                 "hud-chip",
@@ -274,7 +261,7 @@ export function VeloxApp() {
           <p className={cn("hud-kicker mt-1", over ? "text-danger" : "text-hud")}>
             {showingShot && shot
               ? `CAPTURA · MEDIA ${formatSpeed(shot.meanMps, units)} ${unit}`
-              : `${unit}${dist ? ` · DIST ${dist.value}${dist.unit}` : ""}${over ? " · EXCESO" : near ? " · LÍMITE" : ""}`}
+              : `${unit} · APROX.${dist ? ` · DIST ${dist.value}${dist.unit}` : ""}${over ? " · EXCESO" : near ? " · LÍMITE" : ""}`}
           </p>
           {identification ? (
             <div className="glass-dock mt-3 rounded-md px-3 py-2 text-left">
