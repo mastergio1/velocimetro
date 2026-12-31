@@ -173,3 +173,23 @@
     animation: none;
   }
 }
+
+@media (orientation: landscape) and (max-height: 660px) {
+  .section-layout {
+    flex-direction: row;
+  }
+  .section-controls {
+    align-self: center;
+    width: min(36vw, 22rem);
+    max-height: 100%;
+  }
+}
+
+@media (max-width: 430px) {
+  .mode-switch .hud-chip {
+    padding-inline: clamp(3px, 1.35vw, 7px);
+    font-size: clamp(9px, 2.45vw, 10px);
+    letter-spacing: 0.045em;
+    min-height: 36px;
+  }
+}

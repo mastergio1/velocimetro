@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cameraErrorMessage } from "./camera.ts";
+import { cameraErrorMessage, coverCrop } from "./camera.ts";
 
 describe("cameraErrorMessage", () => {
   it("maps permission denial", () => {
@@ -27,5 +27,14 @@ describe("cameraErrorMessage", () => {
     const err = new Error("https");
     err.name = "SecurityError";
     assert.match(cameraErrorMessage(err), /HTTPS|segura/i);
+  });
+});
+
+describe("coverCrop", () => {
+  it("keeps the portrait overlay and capture on the same visible landscape pixels", () => {
+    assert.deepEqual(coverCrop(1280, 720, 360, 720), { x: 460, y: 0, w: 360, h: 720 });
+  });
+  it("centers a tall video in a landscape window", () => {
+    assert.deepEqual(coverCrop(720, 1280, 720, 360), { x: 0, y: 460, w: 720, h: 360 });
   });
 });

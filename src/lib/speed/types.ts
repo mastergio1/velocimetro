@@ -1,6 +1,6 @@
 export type Units = "kmh" | "mph";
 export type CameraFacing = "environment" | "user";
-export type GunMode = "pista" | "disparo";
+export type GunMode = "auto" | "tramo" | "pista" | "disparo";
 
 export type Settings = {
   units: Units;
@@ -79,7 +79,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showGuide: true,
   highFps: true,
   incognito: false,
-  gunMode: "pista",
+  gunMode: "auto",
 };
 
 export const HISTORY_LEN = 96;
