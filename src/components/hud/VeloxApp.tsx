@@ -30,7 +30,7 @@ import { SectionView } from "./SectionView";
 
 export function VeloxApp() {
   const mode = useVelox((s) => s.settings.gunMode);
-  return mode === "tramo" ? <SectionView /> : <QuickView />;
+  return mode === "tramo" || mode === "auto" ? <SectionView key={mode} /> : <QuickView />;
 }
 
 function QuickView() {

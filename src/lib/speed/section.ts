@@ -16,7 +16,7 @@ export type Passage = {
 };
 export type Target = Vehicle & { id: number; measuring: boolean };
 
-const MAX_GAP_MS = 200;
+export const MAX_GAP_MS = 200;
 const MIN_DURATION_MS = 220;
 const MIN_SAMPLES = 5;
 
@@ -66,9 +66,10 @@ function crossing(gate: Gate, a: Observation, b: Observation) {
   };
 }
 
-function advance(track: Track, next: Observation, section: Section): Passage | null {
-  if (track.done) return null;
-  const crossings = section.gates.map((gate) => crossing(gate, track.last, next));
+function advance(track: Track, section: Section): Passage | null {
+  const { previous, last: next } = track;
+  if (!previous || track.done) return null;
+  const crossings = section.gates.map((gate) => crossing(gate, previous, next));
   if (crossings[0] && crossings[1]) {
     track.done = true; // No intermediate observations.
     return null;
@@ -150,20 +151,14 @@ function usable(b: Vehicle) {
   );
 }
 
-export class SectionMeter {
+/** Both measurement modes use the same identities and ambiguity rejection. */
+export class VehicleTracker {
   private tracks: Track[] = [];
   private nextId = 1;
   private lastTime = -Infinity;
-  private section: Section;
-
-  constructor(section: Section) {
-    this.section = section;
-  }
-
   push(vehicles: Vehicle[], time: number) {
-    const targets: Target[] = [];
-    const passages: Passage[] = [];
-    if (!Number.isFinite(time) || time <= this.lastTime) return { targets, passages };
+    const visible: Track[] = [];
+    if (!Number.isFinite(time) || time <= this.lastTime) return visible;
     this.lastTime = time;
     const tracks = this.tracks.filter((t) => time - t.last.time <= MAX_GAP_MS);
     const boxes = vehicles.filter(usable);
@@ -177,16 +172,33 @@ export class SectionMeter {
       let track: Track;
       if (i !== -1 && matches[i] === j) {
         track = tracks[i];
-        const passage = advance(track, observation, this.section);
-        if (passage) passages.push(passage);
         track.previous = track.last;
         track.last = observation;
       } else {
         track = { id: this.nextId++, last: observation };
       }
       this.tracks.push(track);
-      targets.push({ ...box, id: track.id, measuring: !!track.start && !track.done });
+      visible.push(track);
     }
+    return visible;
+  }
+}
+
+export class SectionMeter {
+  private tracker = new VehicleTracker();
+  private section: Section;
+
+  constructor(section: Section) {
+    this.section = section;
+  }
+
+  push(vehicles: Vehicle[], time: number) {
+    const passages: Passage[] = [];
+    const targets: Target[] = this.tracker.push(vehicles, time).map((track) => {
+      const passage = advance(track, this.section);
+      if (passage) passages.push(passage);
+      return { ...track.last.box, id: track.id, measuring: !!track.start && !track.done };
+    });
     return { targets, passages };
   }
 }

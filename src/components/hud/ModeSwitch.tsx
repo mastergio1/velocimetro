@@ -8,9 +8,9 @@ export function ModeSwitch() {
     <div
       role="group"
       aria-label="Medición"
-      className="flex gap-0.5 rounded-md border border-line bg-bg/75 p-0.5"
+      className="mode-switch flex gap-0.5 rounded-md border border-line bg-bg/75 p-0.5"
     >
-      {(["tramo", "pista", "disparo"] as const).map((id) => (
+      {(["auto", "tramo", "pista", "disparo"] as const).map((id) => (
         <button
           key={id}
           type="button"
@@ -21,7 +21,7 @@ export function ModeSwitch() {
           )}
           onClick={() => setSettings({ gunMode: id })}
         >
-          {id === "tramo" ? "Tramo" : id === "pista" ? "Pista" : "Disparo"}
+          {id === "auto" ? "Auto" : id === "tramo" ? "Tramo" : id === "pista" ? "Pista" : "Disparo"}
         </button>
       ))}
     </div>

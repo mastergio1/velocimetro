@@ -7,6 +7,8 @@ import { formatSpeed, speedUnit } from "@/lib/speed/format";
 import { observe } from "@/lib/speed/observe";
 import { calibrate, type Passage, type Point, type Target } from "@/lib/speed/section";
 import { useVelox } from "@/lib/speed/store";
+import type { AutoReading } from "@/lib/speed/automatic";
+import { AutoReadout } from "./AutoReadout";
 import { ModeSwitch } from "./ModeSwitch";
 import { SettingsDrawer } from "./SettingsDrawer";
 
@@ -94,6 +96,7 @@ function Markings({ points, targets }: { points: Point[]; targets: Target[] }) {
 export function SectionView() {
   const [source, setSource] = useState<Source | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const auto = useVelox((s) => s.settings.gunMode === "auto");
   const count = useVelox((s) => s.collection.length);
   return (
     <main className="hud-shell relative isolate flex h-dvh flex-col gap-2 overflow-hidden bg-bg text-fg">
@@ -121,7 +124,7 @@ export function SectionView() {
         )}
       </header>
       {source ? (
-        <Session source={source} close={() => setSource(null)} />
+        <Session auto={auto} source={source} close={() => setSource(null)} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-end">
           <div
@@ -132,13 +135,16 @@ export function SectionView() {
             }}
           />
           <div className="mx-auto w-full max-w-md overflow-y-auto pb-2">
-            <p className="hud-kicker text-[#8ce6d7]">Cámara fija &nbsp; / &nbsp; A → B</p>
+            <p className="hud-kicker text-[#8ce6d7]">
+              {auto ? "Detección automática" : "Cámara fija  /  A → B"}
+            </p>
             <h1 className="mt-1 font-condensed text-4xl leading-tight font-semibold">
-              Velocidad por tramo
+              {auto ? "Apunta y mide" : "Velocidad por tramo"}
             </h1>
             <p className="mt-1 max-w-sm text-sm text-hud">
-              Marca dos líneas en un carril e indica la distancia real entre ellas. VELOX detecta
-              cada vehículo y estima su velocidad media.
+              {auto
+                ? "Apunta hacia la vía y mantén el teléfono quieto, sin zoom. Al pasar un auto, verás su velocidad estimada."
+                : "Marca dos líneas en un carril e indica la distancia real entre ellas. VELOX detecta cada vehículo y estima su velocidad media."}
             </p>
             <div className="mt-4 flex gap-2">
               <Button className="flex-1" onClick={() => setSource("camera")}>
@@ -167,7 +173,7 @@ export function SectionView() {
               Abrir video
             </Button>
             <p className="mt-3 text-center text-xs text-muted">
-              En Tramo, las imágenes se procesan en tu dispositivo.
+              Las imágenes se procesan en tu dispositivo.
             </p>
           </div>
         </div>
@@ -176,10 +182,11 @@ export function SectionView() {
   );
 }
 
-function Session({ source, close }: { source: Source; close: () => void }) {
+function Session({ source, close, auto }: { source: Source; close: () => void; auto: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const observer = useRef<ReturnType<typeof observe> | null>(null);
   const settings = useVelox((s) => s.settings);
+  const [loaded, setLoaded] = useState(false);
   const [aspect, setAspect] = useState(0);
   const [points, setPoints] = useState<Point[]>([]);
   const [meters, setMeters] = useState("");
@@ -188,6 +195,8 @@ function Session({ source, close }: { source: Source; close: () => void }) {
   const [ended, setEnded] = useState(false);
   const [targets, setTargets] = useState<Target[]>([]);
   const [passes, setPasses] = useState<Passage[]>([]);
+  const [reading, setReading] = useState<AutoReading | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const file = source !== "camera";
@@ -203,6 +212,7 @@ function Session({ source, close }: { source: Source; close: () => void }) {
         video.pause();
         video.currentTime = 0;
       }
+      setReading(null);
       setPoints([]);
       setNotice(message);
       setTargets([]);
@@ -240,9 +250,15 @@ function Session({ source, close }: { source: Source; close: () => void }) {
 
     function size() {
       if (!video.videoWidth || disposed) return;
+      if (video.readyState >= 2) setLoaded(true);
       const key = `${video.videoWidth}x${video.videoHeight}`;
-      if (dimensions && dimensions !== key)
-        reset("Cambió el encuadre. Vuelve a marcar las líneas.");
+      if (dimensions && dimensions !== key) {
+        if (auto) {
+          setReading(null);
+          setTargets([]);
+          observer.current?.configure("auto");
+        } else reset("Cambió el encuadre. Vuelve a marcar las líneas.");
+      }
       dimensions = key;
       setAspect(video.videoWidth / video.videoHeight);
     }
@@ -277,7 +293,20 @@ function Session({ source, close }: { source: Source; close: () => void }) {
             setTargets(boxes);
             if (results.length) setPasses((previous) => [...results, ...previous].slice(0, 5));
           },
-          moved: () => reset("Cambió el fondo. Fija la cámara y vuelve a calibrar."),
+          automatic: ({ targets: boxes, reading: update }, time) => {
+            setNotice("");
+            setTargets(boxes);
+            setReading(
+              (previous) =>
+                update ?? (previous && (file || time - previous.time < 3500) ? previous : null),
+            );
+          },
+          moved: () => {
+            if (!auto) return reset("Cambió el fondo. Fija la cámara y vuelve a calibrar.");
+            setReading(null);
+            setTargets([]);
+            setNotice("Mantén el teléfono quieto. La medición se reanudará sola.");
+          },
           error: unavailable,
         });
       } catch {
@@ -300,7 +329,40 @@ function Session({ source, close }: { source: Source; close: () => void }) {
       video.removeEventListener("loadeddata", size);
       stop();
     };
-  }, [source, file, reset, settings.cameraFacing, settings.highFps]);
+  }, [source, file, reset, settings.cameraFacing, settings.highFps, auto]);
+
+  const startAuto = useCallback(async () => {
+    const video = videoRef.current;
+    if (!video || !observer.current || !video.videoWidth || video.readyState < 2) return;
+    setNotice("");
+    setReading(null);
+    setTargets([]);
+    setEnded(false);
+    setBlocked(false);
+    setRunning(true);
+    try {
+      if (file) {
+        if (video.ended) {
+          await new Promise<void>((resolve) => {
+            video.addEventListener("seeked", () => resolve(), { once: true });
+            video.currentTime = 0;
+          });
+          if (video !== videoRef.current || !observer.current) return;
+        }
+        video.playbackRate = 0.25;
+      }
+      observer.current.configure("auto");
+      await video.play();
+    } catch {
+      if (!observer.current) return;
+      if (file) setBlocked(true);
+      setNotice(file ? "Pulsa Reproducir para iniciar el video." : "Se interrumpió la cámara.");
+    }
+  }, [file]);
+
+  useEffect(() => {
+    if (auto && ready && loaded && aspect && !running) void startAuto();
+  }, [auto, ready, loaded, aspect, running, startAuto]);
 
   async function start() {
     const video = videoRef.current;
@@ -352,7 +414,7 @@ function Session({ source, close }: { source: Source; close: () => void }) {
           className="relative touch-manipulation overflow-hidden rounded-sm"
           style={{ width: `min(100cqw, ${100 * (aspect || 1)}cqh)`, aspectRatio: aspect || 1 }}
           onClick={(e) => {
-            if (!aspect || running || points.length >= 4) return;
+            if (auto || !aspect || running || points.length >= 4) return;
             const r = e.currentTarget.getBoundingClientRect();
             if (r.width && r.height) {
               setNotice("");
@@ -375,6 +437,16 @@ function Session({ source, close }: { source: Source; close: () => void }) {
             }}
           />
           <Markings points={points} targets={targets} />
+          {auto && !!aspect && !ready && (
+            <div className="pointer-events-none absolute inset-0 grid place-items-center bg-black/50 px-4 text-center">
+              <div className="rounded-md bg-black/80 px-5 py-4">
+                <p className="text-sm font-semibold text-[#8ce6d7]">
+                  {file ? "Preparando video" : "Preparando la cámara"}
+                </p>
+                <p className="mt-1 text-xs text-hud">La medición comenzará automáticamente.</p>
+              </div>
+            </div>
+          )}
         </div>
         {!aspect && (
           <p className="absolute text-sm text-hud">
@@ -383,123 +455,139 @@ function Session({ source, close }: { source: Source; close: () => void }) {
         )}
       </div>
       <div className="section-controls mx-auto w-full max-w-md shrink-0 space-y-2 overflow-y-auto">
-        <div className="flex items-center justify-between gap-2 text-xs text-hud">
-          <span className="hud-kicker text-[#8ce6d7]">
-            {!ready
-              ? "Cargando detector…"
-              : !running
-                ? "Calibración"
-                : ended
-                  ? "Fin del video"
-                  : detecting
-                    ? "Midiendo"
-                    : "En espera"}
-          </span>
-          <span>
-            {running
-              ? `${String(distance).replace(".", ",")} m · ${file ? "Video ×0,25" : "Cámara fija"}`
-              : `${points.length} / 4 puntos`}
-          </span>
-        </div>
-        {notice && (
-          <p className="text-sm text-warn" role="status">
-            {notice}
-          </p>
-        )}
-        {running ? (
-          <>
-            <div className="flex items-center gap-4" role="status">
-              <div className="shrink-0">
-                <span
-                  className="font-condensed text-6xl leading-none font-semibold tabular-nums"
-                  data-testid="section-speed"
-                >
-                  {last ? formatSpeed(last.speedMps, settings.units) : "—"}
-                </span>
-                <span className="ml-1.5 text-sm text-hud">{speedUnit(settings.units)}</span>
-              </div>
-              {last ? (
-                <div className="text-sm leading-tight text-hud">
-                  <p>Último paso · #{last.id}</p>
-                  <p>
-                    {last.from === "A" ? "A → B" : "B → A"} ·{" "}
-                    {last.seconds.toFixed(2).replace(".", ",")} s
-                  </p>
-                </div>
-              ) : (
-                <p className="text-sm text-hud">
-                  {ended
-                    ? "Sin pasos completos. Revisa las líneas."
-                    : "Se necesita el cruce de ambas líneas por el mismo vehículo."}
-                </p>
-              )}
-            </div>
-            {passes.length > 1 && (
-              <p className="truncate text-xs text-muted">
-                Anteriores ·{" "}
-                {passes
-                  .slice(1)
-                  .map((p) => `#${p.id}  ${formatSpeed(p.speedMps, settings.units)}`)
-                  .join("   ·   ")}{" "}
-                {speedUnit(settings.units)}
-              </p>
-            )}
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => reset()}>
-                <RotateCcw />
-                Recalibrar
-              </Button>
-              {file && ended && (
-                <Button className="flex-1" onClick={start}>
-                  <Repeat2 />
-                  Repetir
-                </Button>
-              )}
-            </div>
-          </>
+        {auto ? (
+          <AutoReadout
+            ready={ready}
+            file={file}
+            ended={ended}
+            blocked={blocked}
+            notice={notice}
+            reading={reading}
+            targets={targets}
+            units={settings.units}
+            replay={startAuto}
+          />
         ) : (
           <>
-            <p className="text-sm text-fg">
-              {invalid
-                ? "Separa las líneas sin cruzarlas y abarca todo el ancho del carril."
-                : (prompts[points.length] ??
-                  "Indica la distancia entre A y B a lo largo del carril.")}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="shrink-0"
-                aria-label="Deshacer punto"
-                disabled={!points.length}
-                onClick={() => setPoints(points.slice(0, -1))}
-              >
-                <Undo2 />
-              </Button>
-              {points.length === 4 ? (
-                <>
-                  <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-surface px-3">
-                    <input
-                      inputMode="decimal"
-                      aria-label="Distancia en metros"
-                      placeholder="2–200"
-                      className="min-w-0 flex-1 outline-none"
-                      value={meters}
-                      onChange={(e) => setMeters(e.target.value)}
-                    />
-                    <span className="text-sm text-hud">m</span>
-                  </label>
-                  <Button disabled={!section || !ready} onClick={start}>
-                    Medir
-                  </Button>
-                </>
-              ) : (
-                <p className="text-xs text-muted">
-                  Usa referencias visibles con separación conocida. Mantén la cámara fija y deja
-                  espacio antes y después del tramo.
-                </p>
-              )}
+            <div className="flex items-center justify-between gap-2 text-xs text-hud">
+              <span className="hud-kicker text-[#8ce6d7]">
+                {!ready
+                  ? "Cargando detector…"
+                  : !running
+                    ? "Calibración"
+                    : ended
+                      ? "Fin del video"
+                      : detecting
+                        ? "Midiendo"
+                        : "En espera"}
+              </span>
+              <span>
+                {running
+                  ? `${String(distance).replace(".", ",")} m · ${file ? "Video ×0,25" : "Cámara fija"}`
+                  : `${points.length} / 4 puntos`}
+              </span>
             </div>
+            {notice && (
+              <p className="text-sm text-warn" role="status">
+                {notice}
+              </p>
+            )}
+            {running ? (
+              <>
+                <div className="flex items-center gap-4" role="status">
+                  <div className="shrink-0">
+                    <span
+                      className="font-condensed text-6xl leading-none font-semibold tabular-nums"
+                      data-testid="section-speed"
+                    >
+                      {last ? formatSpeed(last.speedMps, settings.units) : "—"}
+                    </span>
+                    <span className="ml-1.5 text-sm text-hud">{speedUnit(settings.units)}</span>
+                  </div>
+                  {last ? (
+                    <div className="text-sm leading-tight text-hud">
+                      <p>Último paso · #{last.id}</p>
+                      <p>
+                        {last.from === "A" ? "A → B" : "B → A"} ·{" "}
+                        {last.seconds.toFixed(2).replace(".", ",")} s
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-hud">
+                      {ended
+                        ? "Sin pasos completos. Revisa las líneas."
+                        : "Se necesita el cruce de ambas líneas por el mismo vehículo."}
+                    </p>
+                  )}
+                </div>
+                {passes.length > 1 && (
+                  <p className="truncate text-xs text-muted">
+                    Anteriores ·{" "}
+                    {passes
+                      .slice(1)
+                      .map((p) => `#${p.id}  ${formatSpeed(p.speedMps, settings.units)}`)
+                      .join("   ·   ")}{" "}
+                    {speedUnit(settings.units)}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <Button className="flex-1" variant="ghost" onClick={() => reset()}>
+                    <RotateCcw />
+                    Recalibrar
+                  </Button>
+                  {file && ended && (
+                    <Button className="flex-1" onClick={start}>
+                      <Repeat2 />
+                      Repetir
+                    </Button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-fg">
+                  {invalid
+                    ? "Separa las líneas sin cruzarlas y abarca todo el ancho del carril."
+                    : (prompts[points.length] ??
+                      "Indica la distancia entre A y B a lo largo del carril.")}
+                </p>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="shrink-0"
+                    aria-label="Deshacer punto"
+                    disabled={!points.length}
+                    onClick={() => setPoints(points.slice(0, -1))}
+                  >
+                    <Undo2 />
+                  </Button>
+                  {points.length === 4 ? (
+                    <>
+                      <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-md border border-line bg-surface px-3">
+                        <input
+                          inputMode="decimal"
+                          aria-label="Distancia en metros"
+                          placeholder="2–200"
+                          className="min-w-0 flex-1 outline-none"
+                          value={meters}
+                          onChange={(e) => setMeters(e.target.value)}
+                        />
+                        <span className="text-sm text-hud">m</span>
+                      </label>
+                      <Button disabled={!section || !ready} onClick={start}>
+                        Medir
+                      </Button>
+                    </>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Usa referencias visibles con separación conocida. Mantén la cámara fija y deja
+                      espacio antes y después del tramo.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
           </>
         )}
       </div>

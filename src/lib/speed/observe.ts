@@ -1,3 +1,4 @@
+import { AutoMeter, type AutoFrame } from "./automatic";
 import { rgbaToGray } from "./motion";
 import { SectionMeter, type Passage, type Section, type Target, type Vehicle } from "./section";
 import { GRID_H, GRID_W, sceneMoved } from "./stability";
@@ -5,10 +6,13 @@ import { GRID_H, GRID_W, sceneMoved } from "./stability";
 type Events = {
   ready: () => void;
   frame: (targets: Target[], passes: Passage[]) => void;
+  automatic: (frame: AutoFrame, time: number) => void;
   moved: () => void;
   error: () => void;
 };
-type Result = { type: "ready" | "error" } | { type: "frame"; vehicles: Vehicle[]; time: number };
+type Result =
+  { type: "ready" | "error" | "main" } | { type: "frame"; vehicles: Vehicle[]; time: number };
+type Detector = Awaited<ReturnType<typeof import("./detector").createVehicleDetector>>;
 
 export function observe(video: HTMLVideoElement, events: Events) {
   const canvas = document.createElement("canvas");
@@ -19,24 +23,28 @@ export function observe(video: HTMLVideoElement, events: Events) {
   const gray = small.getContext("2d", { willReadFrequently: true });
   if (!ctx || !gray) throw new Error("Canvas unavailable");
   gray.imageSmoothingQuality = "high";
-  const worker = new Worker(new URL("./vehicle.worker.ts", import.meta.url), { type: "module" });
+  let worker: Worker | null = null;
+  let detector: Detector | null = null;
+  let loadingMain = false;
   const useVideoTime = typeof video.requestVideoFrameCallback === "function";
   let closed = false;
   let busy = false;
   let handle = 0;
   let decoded = -1;
   let lastTime = -Infinity;
-  let meter: SectionMeter | null = null;
+  let meter: AutoMeter | SectionMeter | null = null;
   let reference: Uint8Array | null = null;
-  let pending: SectionMeter | null = null;
+  let pending: AutoMeter | SectionMeter | null = null;
   let background: Uint8Array | null = null;
 
   function close() {
+    if (closed) return;
     closed = true;
     clearTimeout(timeout);
     if (useVideoTime) video.cancelVideoFrameCallback(handle);
     else cancelAnimationFrame(handle);
-    worker.terminate();
+    worker?.terminate();
+    detector?.close();
   }
 
   function fail() {
@@ -46,10 +54,27 @@ export function observe(video: HTMLVideoElement, events: Events) {
   }
 
   const timeout = window.setTimeout(fail, 75000);
-  worker.onerror = fail;
-  worker.onmessageerror = fail;
-  worker.onmessage = ({ data }: MessageEvent<Result>) => {
+  async function inPage() {
+    if (closed || loadingMain) return;
+    loadingMain = true;
+    worker?.terminate();
+    worker = null;
+    try {
+      const { createVehicleDetector } = await import("./detector");
+      if (closed) return;
+      const instance = await createVehicleDetector();
+      if (closed) return instance.close();
+      detector = instance;
+      receive({ type: "ready" });
+    } catch (error) {
+      console.error(error);
+      fail();
+    }
+  }
+
+  function receive(data: Result) {
     if (closed) return;
+    if (data.type === "main") return void inPage();
     if (data.type === "error") return fail();
     if (data.type === "ready") {
       clearTimeout(timeout);
@@ -60,8 +85,19 @@ export function observe(video: HTMLVideoElement, events: Events) {
       if (pending !== meter) return;
       if (meter && reference && background) {
         if (sceneMoved(reference, background, data.vehicles)) {
-          meter = null;
+          // Auto needs a stationary view for one short track only. Discard
+          // old measurements and automatically acquire the new field of view.
+          if (meter instanceof AutoMeter) {
+            reference = background;
+            meter = new AutoMeter(video.videoWidth, video.videoHeight);
+          } else {
+            meter = null;
+          }
           events.moved();
+          return;
+        }
+        if (meter instanceof AutoMeter) {
+          events.automatic(meter.push(data.vehicles, data.time), data.time);
           return;
         }
         const { targets, passages } = meter.push(data.vehicles, data.time);
@@ -73,7 +109,19 @@ export function observe(video: HTMLVideoElement, events: Events) {
         );
       }
     }
-  };
+  }
+
+  try {
+    worker = new Worker(new URL("./vehicle.worker.ts", import.meta.url), { type: "module" });
+    worker.onerror = () => {
+      if (busy) fail();
+      else void inPage();
+    };
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }: MessageEvent<Result>) => receive(data);
+  } catch {
+    void inPage();
+  }
 
   function snapshot() {
     gray!.drawImage(video, 0, 0, GRID_W, GRID_H);
@@ -111,9 +159,13 @@ export function observe(video: HTMLVideoElement, events: Events) {
       if (canvas.height !== h) canvas.height = h;
       ctx!.drawImage(video, 0, 0, w, h);
       background = meter ? snapshot() : null;
+      if (detector) {
+        receive({ type: "frame", vehicles: detector.detect(canvas, time), time });
+        return;
+      }
       createImageBitmap(canvas)
         .then((frame) => {
-          if (closed) return frame.close();
+          if (closed || !worker) return frame.close();
           worker.postMessage({ frame, time }, [frame]);
         })
         .catch(fail);
@@ -124,9 +176,14 @@ export function observe(video: HTMLVideoElement, events: Events) {
 
   return {
     close,
-    configure(section: Section | null) {
-      meter = section ? new SectionMeter(section) : null;
-      reference = section ? snapshot() : null;
+    configure(mode: Section | "auto" | null) {
+      meter =
+        mode === "auto"
+          ? new AutoMeter(video.videoWidth, video.videoHeight)
+          : mode
+            ? new SectionMeter(mode)
+            : null;
+      reference = mode ? snapshot() : null;
       lastTime = -Infinity;
     },
   };

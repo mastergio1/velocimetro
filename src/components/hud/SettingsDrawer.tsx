@@ -54,6 +54,7 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
 export function SettingsDrawer() {
   const settings = useVelox((s) => s.settings);
   const tramo = settings.gunMode === "tramo";
+  const auto = settings.gunMode === "auto";
   const setSettings = useVelox((s) => s.setSettings);
   const [open, setOpen] = useState(false);
 
@@ -73,9 +74,11 @@ export function SettingsDrawer() {
               Ajustes
             </Drawer.Title>
             <Drawer.Description className="mt-1 text-sm text-muted">
-              {tramo
-                ? "Apoya el teléfono y encuadra un único carril. En Tramo, la escala depende de los metros que ingreses."
-                : "Estimación óptica. Mantén el teléfono quieto y el vehículo centrado."}
+              {auto
+                ? "Usa la cámara trasera sin zoom. Auto estima la velocidad a partir del tamaño aparente de cada auto. Si conoces la distancia, puedes comprobar la lectura en Tramo."
+                : tramo
+                  ? "Apoya el teléfono y encuadra un único carril. En Tramo, la escala depende de los metros que ingreses."
+                  : "Estimación óptica. Mantén el teléfono quieto y el vehículo centrado."}
             </Drawer.Description>
 
             <div className="mt-6 space-y-6">
@@ -112,7 +115,7 @@ export function SettingsDrawer() {
                 />
               </div>
 
-              {!tramo && (
+              {!tramo && !auto && (
                 <>
                   <Row
                     label="Ancho típico del auto"
